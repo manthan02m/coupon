@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Coupon Scanner</title>
 <style>
   /* ---- White / Gold / Green — swap these variables to retheme ---- */
@@ -90,8 +90,11 @@
     padding: 11px 12px; background: var(--paper); color: var(--ink); font-family: inherit;
   }
   input:focus, select:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
-  #camBtn { flex: 1; background: var(--paper); border: 1.5px solid var(--gold);
+  #camBtn { flex: 1; display: flex; align-items: center; justify-content: center; gap: 9px;
+    background: var(--paper); border: 1.5px solid var(--gold);
     color: var(--gold-deep); font-weight: 700; }
+  #camIcon { width: 21px; height: 21px; flex: 0 0 21px; stroke: currentColor;
+    fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   #manualForm button {
     flex: 0 0 auto; font-weight: 800; background: var(--green); border-color: var(--green-deep);
     color: #fff;
@@ -109,9 +112,36 @@
   .foot { max-width: 420px; margin: 0 auto 34px; padding: 0 12px; text-align: center; }
   #undoBtn { font-size: 13px; padding: 9px 14px; background: transparent;
     border-color: var(--line); color: var(--muted); }
+
+  /* Phone-first layout: full-width controls, comfortable touch targets, safe areas. */
+  #reader { width: min(calc(100% - 24px), 520px); }
+  .row, #recent, .foot { max-width: 520px; }
+  button { min-height: 46px; touch-action: manipulation; }
+  #recent li { min-height: 40px; align-items: center; }
+  #confetti { position: fixed; inset: 0; width: 100%; height: 100%;
+    z-index: 20; pointer-events: none; }
+  @media (max-width: 520px) {
+    body { min-height: 100vh; min-height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
+    .brand { padding-top: max(14px, env(safe-area-inset-top)); }
+    .brand b { font-size: clamp(19px, 5.5vw, 23px); }
+    .brand span { font-size: 10px; letter-spacing: .2em; }
+    #status { min-height: 88px; padding: 16px 12px; font-size: clamp(19px, 5vw, 22px); }
+    #status .sub { font-size: 14px; }
+    #lock { margin-top: 14px; }
+    .lockcard { padding: 22px 16px 18px; }
+    .row { width: 100%; gap: 7px; margin-top: 9px; padding-left: 12px; padding-right: 12px; }
+    #camBtn, #manualForm button { min-height: 50px; }
+    #manualForm input { min-height: 50px; font-size: 16px; }
+    .hint { font-size: 12px; line-height: 1.45; }
+    #undoBtn { min-height: 44px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto !important; }
+  }
 </style>
 </head>
 <body>
+<canvas id="confetti" aria-hidden="true"></canvas>
 
 <!-- Sponsor identity comes from the URL: ?sponsor=xyz  (no "who are you" UI) -->
 <div class="brand"><b id="greet">Loading…</b><span id="greetSub">Coupon Redemption Desk</span></div>
@@ -140,7 +170,13 @@
   <div id="reader"></div>
 
   <div class="row">
-    <button id="camBtn">📷 Start camera</button>
+    <button id="camBtn" type="button">
+      <svg id="camIcon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7.5h3l1.5-2h7l1.5 2h3A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5Z"/>
+        <circle cx="12" cy="13" r="3.5"/>
+      </svg>
+      <span id="camLabel">Open Camera</span>
+    </button>
   </div>
 
   <form class="row" id="manualForm" autocomplete="off">
@@ -220,6 +256,41 @@
   }
 
   function vibrate(p) { if (navigator.vibrate) { try { navigator.vibrate(p); } catch (e) {} } }
+
+  // Lightweight, self-contained confetti: no extra library or network request.
+  var confettiFrame = 0;
+  function celebrateValid() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var canvas = $('confetti'), ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) return;
+    if (confettiFrame) cancelAnimationFrame(confettiFrame);
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = window.innerWidth, h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr); canvas.height = Math.floor(h * dpr);
+    canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var colors = ['#157f4f', '#c9a227', '#f0cf59', '#ffffff', '#0f6b42'];
+    var bits = Array.from({ length: 100 }, function () {
+      return { x: w * (0.18 + Math.random() * 0.64), y: -20 - Math.random() * h * 0.35,
+        vx: (Math.random() - 0.5) * 5, vy: 2 + Math.random() * 4,
+        size: 4 + Math.random() * 6, spin: Math.random() * 6,
+        turn: (Math.random() - 0.5) * 0.2, color: colors[Math.floor(Math.random() * colors.length)] };
+    });
+    var start = performance.now();
+    function frame(now) {
+      ctx.clearRect(0, 0, w, h);
+      var elapsed = now - start;
+      bits.forEach(function (b) {
+        b.x += b.vx; b.y += b.vy; b.vy += 0.035; b.spin += b.turn;
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.spin);
+        ctx.fillStyle = b.color; ctx.fillRect(-b.size / 2, -b.size / 2, b.size, b.size * 0.62);
+        ctx.restore();
+      });
+      if (elapsed < 1700) confettiFrame = requestAnimationFrame(frame);
+      else { ctx.clearRect(0, 0, w, h); confettiFrame = 0; }
+    }
+    confettiFrame = requestAnimationFrame(frame);
+  }
 
   function pushRecent(code, state) {
     var arr = lsGet('fq_recent', []);
@@ -403,7 +474,7 @@
       if (Number(res.remaining) > 0) sub.push(res.remaining + ' use(s) left');
       setStatus('valid', '✓ VALID — ' + (res.name || 'coupon redeemed'),
         sub.filter(Boolean).join(' · '));
-      beep(true); vibrate(80);
+      beep(true); vibrate(80); celebrateValid();
     } else if (s === 'ALREADY_USED') {
       setStatus('used', '⚠ ALREADY USED HERE',
         [res.where || '', res.at].filter(Boolean).join(' · '));
@@ -473,11 +544,14 @@
     setStatus('checking', 'Starting camera…', 'Allow camera access if asked');
     scanner = new Html5Qrcode('reader', { verbose: false });
     return scanner.start({ facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 230, height: 230 } },
+      { fps: 12, qrbox: function (viewfinderWidth, viewfinderHeight) {
+          var size = Math.max(160, Math.min(280, Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72)));
+          return { width: size, height: size };
+        } },
       function (txt) { handleCode(txt); },
       function () {}).then(function () {
         camOn = true;
-        $('camBtn').textContent = '📷 Stop camera';
+        $('camLabel').textContent = 'Close Camera';
         setStatus('', 'Ready — scan a QR', sponsorLabel());
       }).catch(function (err) {
         scanner = null;
@@ -492,7 +566,7 @@
     return stop.then(function () {
       if (scanner) { scanner.clear(); scanner = null; }
       camOn = false;
-      $('camBtn').textContent = '📷 Start camera';
+      $('camLabel').textContent = 'Open Camera';
       setStatus('', 'Camera off', sponsorLabel());
     });
   }
@@ -603,6 +677,5 @@
   loadStalls();
 })();
 </script>
-<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
-</body>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6cfd414b9f53b09',t:'MTc5Nzc4MjA5Ng=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6cfd414b9f53b09',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
 </html>
