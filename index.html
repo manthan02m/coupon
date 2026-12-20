@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Coupon Scanner</title>
 <style>
   /* ---- White / Gold / Green — swap these variables to retheme ---- */
@@ -90,8 +90,11 @@
     padding: 11px 12px; background: var(--paper); color: var(--ink); font-family: inherit;
   }
   input:focus, select:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
-  #camBtn { flex: 1; background: var(--paper); border: 1.5px solid var(--gold);
+  #camBtn { flex: 1; display: flex; align-items: center; justify-content: center; gap: 9px;
+    background: var(--paper); border: 1.5px solid var(--gold);
     color: var(--gold-deep); font-weight: 700; }
+  #camIcon { width: 21px; height: 21px; flex: 0 0 21px; stroke: currentColor;
+    fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   #manualForm button {
     flex: 0 0 auto; font-weight: 800; background: var(--green); border-color: var(--green-deep);
     color: #fff;
@@ -109,9 +112,36 @@
   .foot { max-width: 420px; margin: 0 auto 34px; padding: 0 12px; text-align: center; }
   #undoBtn { font-size: 13px; padding: 9px 14px; background: transparent;
     border-color: var(--line); color: var(--muted); }
+
+  /* Phone-first layout: full-width controls, comfortable touch targets, safe areas. */
+  #reader { width: min(calc(100% - 24px), 520px); }
+  .row, #recent, .foot { max-width: 520px; }
+  button { min-height: 46px; touch-action: manipulation; }
+  #recent li { min-height: 40px; align-items: center; }
+  #confetti { position: fixed; inset: 0; width: 100%; height: 100%;
+    z-index: 20; pointer-events: none; }
+  @media (max-width: 520px) {
+    body { min-height: 100vh; min-height: 100dvh; padding-bottom: env(safe-area-inset-bottom); }
+    .brand { padding-top: max(14px, env(safe-area-inset-top)); }
+    .brand b { font-size: clamp(19px, 5.5vw, 23px); }
+    .brand span { font-size: 10px; letter-spacing: .2em; }
+    #status { min-height: 88px; padding: 16px 12px; font-size: clamp(19px, 5vw, 22px); }
+    #status .sub { font-size: 14px; }
+    #lock { margin-top: 14px; }
+    .lockcard { padding: 22px 16px 18px; }
+    .row { width: 100%; gap: 7px; margin-top: 9px; padding-left: 12px; padding-right: 12px; }
+    #camBtn, #manualForm button { min-height: 50px; }
+    #manualForm input { min-height: 50px; font-size: 16px; }
+    .hint { font-size: 12px; line-height: 1.45; }
+    #undoBtn { min-height: 44px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto !important; }
+  }
 </style>
 </head>
 <body>
+<canvas id="confetti" aria-hidden="true"></canvas>
 
 <!-- Sponsor identity comes from the URL: ?sponsor=xyz  (no "who are you" UI) -->
 <div class="brand"><b id="greet">Loading…</b><span id="greetSub">Coupon Redemption Desk</span></div>
@@ -140,7 +170,13 @@
   <div id="reader"></div>
 
   <div class="row">
-    <button id="camBtn">📷 Start camera</button>
+    <button id="camBtn" type="button">
+      <svg id="camIcon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7.5h3l1.5-2h7l1.5 2h3A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5Z"/>
+        <circle cx="12" cy="13" r="3.5"/>
+      </svg>
+      <span id="camLabel">Open Camera</span>
+    </button>
   </div>
 
   <form class="row" id="manualForm" autocomplete="off">
@@ -155,7 +191,7 @@
   <div class="foot"><button id="undoBtn">↩ Undo redemption (PIN)</button></div>
 </div>
 
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="/vendor/html5-qrcode.min.js"></script>
 <script>
 (function () {
   'use strict';
@@ -171,19 +207,23 @@
     try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; }
     catch (e) { return d; }
   };
-  var lsSet = function (k, v) { localStorage.setItem(k, JSON.stringify(v)); };
+  var lsSet = function (k, v) {
+    try { localStorage.setItem(k, JSON.stringify(v)); return true; }
+    catch (e) { return false; }
+  };
 
-  var deviceId = localStorage.getItem('fq_device');
+  var deviceId = '';
+  try { deviceId = localStorage.getItem('fq_device') || ''; } catch (e) {}
   if (!deviceId) {
     deviceId = 'D-' + Math.random().toString(36).slice(2, 10);
-    localStorage.setItem('fq_device', deviceId);
+    try { localStorage.setItem('fq_device', deviceId); } catch (e) {}
   }
 
   var resolved = null;          // { id, name } for the sponsor in the URL
   var currentPw = '';           // accepted password, memory only (never stored)
   var lockMode = 'unlock';      // 'unlock' | 'register'
   var authed = false;
-  var scanner = null, camOn = false, inflight = false, flushing = false;
+  var scanner = null, camOn = false, cameraBusy = false, inflight = false, flushing = false, flushPaused = false, flushRetryAfter = 0;
   var lastSubmitAt = 0, lastCode = '', lastCodeAt = 0;
   var actx = null;
 
@@ -221,9 +261,44 @@
 
   function vibrate(p) { if (navigator.vibrate) { try { navigator.vibrate(p); } catch (e) {} } }
 
+  // Lightweight, self-contained confetti: no extra library or network request.
+  var confettiFrame = 0;
+  function celebrateValid() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var canvas = $('confetti'), ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) return;
+    if (confettiFrame) cancelAnimationFrame(confettiFrame);
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = window.innerWidth, h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr); canvas.height = Math.floor(h * dpr);
+    canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var colors = ['#157f4f', '#c9a227', '#f0cf59', '#ffffff', '#0f6b42'];
+    var bits = Array.from({ length: 100 }, function () {
+      return { x: w * (0.18 + Math.random() * 0.64), y: -20 - Math.random() * h * 0.35,
+        vx: (Math.random() - 0.5) * 5, vy: 2 + Math.random() * 4,
+        size: 4 + Math.random() * 6, spin: Math.random() * 6,
+        turn: (Math.random() - 0.5) * 0.2, color: colors[Math.floor(Math.random() * colors.length)] };
+    });
+    var start = performance.now();
+    function frame(now) {
+      ctx.clearRect(0, 0, w, h);
+      var elapsed = now - start;
+      bits.forEach(function (b) {
+        b.x += b.vx; b.y += b.vy; b.vy += 0.035; b.spin += b.turn;
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(b.spin);
+        ctx.fillStyle = b.color; ctx.fillRect(-b.size / 2, -b.size / 2, b.size, b.size * 0.62);
+        ctx.restore();
+      });
+      if (elapsed < 1700) confettiFrame = requestAnimationFrame(frame);
+      else { ctx.clearRect(0, 0, w, h); confettiFrame = 0; }
+    }
+    confettiFrame = requestAnimationFrame(frame);
+  }
+
   function pushRecent(code, state) {
     var arr = lsGet('fq_recent', []);
-    arr.unshift({ c: code, s: state, t: new Date().toLocaleTimeString() });
+    arr.unshift({ c: code, s: state, t: new Date().toLocaleTimeString(), stall: resolved ? resolved.id : '' });
     lsSet('fq_recent', arr.slice(0, 10));
     renderRecent();
   }
@@ -233,14 +308,14 @@
     $('recent').innerHTML = arr.map(function (r) {
       var cls = ({ VALID: 'valid', ALREADY_USED: 'used', CAP_REACHED: 'used',
                    BUSY: 'busy', UNDONE: 'busy' }[r.s]) || 'invalid';
-      return '<li><span>' + esc(r.t) + ' · ' + esc(r.c) + '</span>' +
+      return '<li><span>' + esc(r.t) + ' · ' + esc(r.c) + (r.stall ? ' · ' + esc(r.stall) : '') + '</span>' +
              '<span class="tag t-' + cls + '">' + esc(r.s) + '</span></li>';
     }).join('');
   }
 
   function updatePending() {
-    var n = lsGet('fq_queue', []).length;
-    $('pending').textContent = n ? '⏳ ' + n + ' redemption(s) waiting for signal' : '';
+    var n = readQueue().length;
+    $('pending').textContent = n ? '⏳ ' + n + ' queued — NOT YET CONFIRMED' : '';
   }
 
   /* --------------------------- NETWORK -------------------------------- */
@@ -252,8 +327,12 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
-    }).then(function (r) { return r.json(); })
-      .finally(function () { if (timer) clearTimeout(timer); });
+    }).then(function (r) {
+      return r.json().then(function (data) {
+        if (!r.ok || (data && data.state === 'ERROR')) throw new Error((data && data.message) || 'Server request failed');
+        return data;
+      });
+    }).finally(function () { if (timer) clearTimeout(timer); });
   }
 
   function basePayload() {
@@ -291,6 +370,7 @@
     $('lock').hidden = false;
     $('scanner').hidden = true;
     authed = false;
+    currentPw = '';
   }
 
   function beginAuth() {
@@ -314,6 +394,8 @@
     $('lock').hidden = true;
     $('scanner').hidden = false;
     setStatus('', 'Ready — scan a QR', sponsorLabel());
+    flushPaused = false; flushRetryAfter = 0;
+    flush();
     if (typeof Html5Qrcode === 'undefined') {
       setStatus('checking', 'Scanner library not loaded', 'Type codes manually — that works too');
       $('camBtn').disabled = true;
@@ -331,12 +413,12 @@
 
     if (lockMode === 'register') {
       if (pw1 !== pw2) { setLockMsg("Passwords don't match", 'err'); return; }
-      if (pw1.length < 4) { setLockMsg('Password must be at least 4 characters', 'err'); return; }
+      if (pw1.length < 8) { setLockMsg('Password must be at least 8 characters', 'err'); return; }
       setLockMsg('Creating…', '');
       finish(function () {
         return api({ action: 'register_sponsor', stallId: resolved.id, password: pw1 })
           .then(function (d) {
-            if (d && d.state === 'REGISTERED') { currentPw = pw1; setLockMsg('', 'ok'); unlockSuccess(); }
+            if (d && d.state === 'REGISTERED') { currentPw = pw1; $('pw1').value = ''; $('pw2').value = ''; setLockMsg('', 'ok'); unlockSuccess(); }
             else if (d && d.state === 'ALREADY_REGISTERED') {
               setLockMode('unlock'); setLockMsg(d.message, 'err');
             } else setLockMsg((d && d.message) || 'Registration failed', 'err');
@@ -348,7 +430,7 @@
       finish(function () {
         return api({ action: 'unlock', stallId: resolved.id, password: pw1, deviceId: deviceId })
           .then(function (d) {
-            if (d && d.state === 'UNLOCKED') { currentPw = pw1; setLockMsg('', 'ok'); unlockSuccess(); }
+            if (d && d.state === 'UNLOCKED') { currentPw = pw1; $('pw1').value = ''; $('pw2').value = ''; setLockMsg('', 'ok'); unlockSuccess(); }
             else if (d && d.state === 'NOT_REGISTERED') {
               setLockMode('register'); setLockMsg('First time here — create the password', '');
             } else setLockMsg((d && d.message) || 'Sign-in failed', 'err');
@@ -362,10 +444,10 @@
 
   function handleCode(raw) {
     var code = normalize(raw);
-    if (!code || !authed || inflight) return;
+    if (!code || !authed || inflight) return false;
     var now = Date.now();
-    if (now - lastSubmitAt < 2000) return;                 // debounce double-fire
-    if (code === lastCode && now - lastCodeAt < 6000) return; // same scan re-fired
+    if (now - lastSubmitAt < 500) return false;              // short double-fire debounce
+    if (code === lastCode && now - lastCodeAt < 6000) return false; // same scan re-fired
     lastSubmitAt = now; lastCode = code; lastCodeAt = now;
 
     var payload = basePayload();
@@ -373,6 +455,7 @@
     payload.code = code;
     payload.stallId = resolved.id;
     submit(payload, false);
+    return true;
   }
 
   function submit(payload, isRetry) {
@@ -386,15 +469,19 @@
         setTimeout(function () { submit(payload, true); }, 1500);   // silent auto-retry
       } else {
         inflight = false;
-        enqueue(payload);
-        setStatus('queued', 'QUEUED — no signal',
-          payload.code + ' · sends automatically when back online');
+        if (enqueue(payload)) {
+          setStatus('queued', 'QUEUED — NOT YET CONFIRMED',
+            payload.code + ' · do not honour until the page later confirms VALID');
+        } else {
+          setStatus('invalid', 'NOT SAVED — NOT CONFIRMED',
+            'No connection and this phone could not save the queue. Do not honour yet.');
+        }
         beep(false);
       }
     });
   }
 
-  function showResult(res, payload) {
+  function showResult(res, payload, skipRecent) {
     var s = String(res.state || 'ERROR');
     var code = payload.code || res.code || '';
     if (s === 'VALID') {
@@ -403,7 +490,7 @@
       if (Number(res.remaining) > 0) sub.push(res.remaining + ' use(s) left');
       setStatus('valid', '✓ VALID — ' + (res.name || 'coupon redeemed'),
         sub.filter(Boolean).join(' · '));
-      beep(true); vibrate(80);
+      beep(true); vibrate(80); celebrateValid();
     } else if (s === 'ALREADY_USED') {
       setStatus('used', '⚠ ALREADY USED HERE',
         [res.where || '', res.at].filter(Boolean).join(' · '));
@@ -427,60 +514,109 @@
       setStatus('rate', '✗ TOO MANY TRIES', res.message || 'Wait 60 seconds');
       beep(false);
     } else if (s === 'CONFIG') {
-      setStatus('invalid', 'BACKEND NOT SET', res.message || 'Set APPS_SCRIPT_URL and redeploy');
+      setStatus('invalid', 'CONFIGURATION ERROR', res.message || 'Ask the organiser to check setup');
     } else if (s === 'BUSY') {
       setStatus('busy', 'Server busy', 'Scan the same code again in a moment');
     } else if (s === 'UNDONE') {
-      setStatus('valid', '↩ UNDONE — code works again', res.where || '');
-      beep(true);
+      setStatus('checking', '↩ UNDONE — NOT REDEEMED',
+        (res.where || sponsorLabel()) + ' · scan again and wait for green VALID');
+      beep(false);
     } else {
       setStatus('invalid', 'ERROR', res.message || s);
       beep(false);
     }
-    pushRecent(code, s);
+    if (!skipRecent) pushRecent(code, s);
   }
 
   /* ------------------- OFFLINE QUEUE + BACKGROUND FLUSH ---------------- */
 
+  function queueId() {
+    return 'Q-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  // Scrub any legacy queued password from older builds before using the queue.
+  function readQueue() {
+    var raw = lsGet('fq_queue', []);
+    if (!Array.isArray(raw)) raw = [];
+    var clean = raw.filter(function (q) { return q && q.code && q.stallId; })
+      .map(function (q) {
+        return { qid: q.qid || queueId(), code: String(q.code),
+          stallId: String(q.stallId), deviceId: String(q.deviceId || deviceId),
+          clientTs: String(q.clientTs || new Date().toISOString()) };
+      });
+    // Persist only non-secret fields; old password properties are discarded.
+    if (JSON.stringify(raw) !== JSON.stringify(clean)) lsSet('fq_queue', clean);
+    return clean;
+  }
+
   function enqueue(payload) {
-    var q = lsGet('fq_queue', []);
-    q.push(payload);
-    lsSet('fq_queue', q);
+    var q = readQueue();
+    q.push({ qid: queueId(), code: String(payload.code || ''),
+      stallId: String(payload.stallId || ''), deviceId: String(payload.deviceId || deviceId),
+      clientTs: String(payload.clientTs || new Date().toISOString()) });
+    if (!lsSet('fq_queue', q)) return false;
     updatePending();
+    return true;
   }
 
   function flush() {
-    var q = lsGet('fq_queue', []);
-    if (!q.length || flushing || inflight || !navigator.onLine) return;
+    // Password is held only in memory and supplied at flush time after this stall signs in.
+    if (!resolved || !authed || !currentPw || !navigator.onLine || flushing || inflight || flushPaused || Date.now() < flushRetryAfter) return;
+    var q = readQueue();
+    var batch = q.filter(function (item) { return item.stallId === resolved.id; }).slice(0, 5);
+    if (!batch.length) { updatePending(); return; }
     flushing = true;
-    api({ action: 'flush', items: q }, 30000).then(function (res) {
-      flushing = false;
-      if (!res || res.state !== 'FLUSHED') throw new Error('bad response');
-      lsSet('fq_queue', []);
+    var sendItems = batch.map(function (item) {
+      return { code: item.code, stallId: item.stallId, deviceId: item.deviceId,
+        clientTs: item.clientTs, password: currentPw };
+    });
+    api({ action: 'flush', items: sendItems }, 9000).then(function (res) {
+      if (!res || res.state !== 'FLUSHED' || !Array.isArray(res.results)) throw new Error('bad response');
+      var done = { VALID: 1, ALREADY_USED: 1, INVALID: 1, BLOCKED: 1, CAP_REACHED: 1 };
+      var removeIds = {};
+      var results = res.results.slice(0, batch.length);
+      results.forEach(function (r, i) {
+        var state = String(r.state || 'ERROR').toUpperCase();
+        pushRecent(r.code || batch[i].code, state);
+        if (done[state]) removeIds[batch[i].qid] = true;
+        if (state === 'RATE_LIMITED') flushRetryAfter = Date.now() + 60000;
+        if (state === 'LOCKED' || state === 'DENIED' || state === 'CONFIG') flushPaused = true;
+      });
+      // Keep unprocessed and retryable items (LOCKED, BUSY, RATE_LIMITED, ERROR, etc.).
+      var remaining = readQueue().filter(function (item) { return !removeIds[item.qid]; });
+      if (!lsSet('fq_queue', remaining)) throw new Error('queue storage unavailable');
       updatePending();
-      var results = res.results || [];
-      results.forEach(function (r) { pushRecent(r.code || '?', r.state); });
+      flushing = false;
       var last = results[results.length - 1];
-      if (last) showResult(last, { code: last.code });
+      if (last) showResult(last, { code: last.code || '' }, true);
+      if (!flushPaused && Date.now() >= flushRetryAfter && remaining.some(function (item) {
+        return item.stallId === resolved.id;
+      })) setTimeout(flush, 1000);
     }).catch(function () {
-      flushing = false;                    // stays queued; retried every 15s
+      flushing = false;                    // keep items for retry; never discard on uncertain response
+      updatePending();
     });
   }
 
   /* ----------------------------- CAMERA ------------------------------- */
 
   function startCamera() {
+    if (cameraBusy || camOn) return Promise.resolve();
+    cameraBusy = true; $('camBtn').disabled = true;
     setStatus('checking', 'Starting camera…', 'Allow camera access if asked');
     scanner = new Html5Qrcode('reader', { verbose: false });
     return scanner.start({ facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 230, height: 230 } },
+      { fps: 12, qrbox: function (viewfinderWidth, viewfinderHeight) {
+          var size = Math.max(160, Math.min(280, Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72)));
+          return { width: size, height: size };
+        } },
       function (txt) { handleCode(txt); },
       function () {}).then(function () {
-        camOn = true;
-        $('camBtn').textContent = '📷 Stop camera';
+        camOn = true; cameraBusy = false; $('camBtn').disabled = false;
+        $('camLabel').textContent = 'Close Camera';
         setStatus('', 'Ready — scan a QR', sponsorLabel());
       }).catch(function (err) {
-        scanner = null;
+        scanner = null; camOn = false; cameraBusy = false; $('camBtn').disabled = false;
         setStatus('invalid', 'Camera failed', 'Check permission, or type the code below');
         beep(false);
         throw err;
@@ -488,12 +624,17 @@
   }
 
   function stopCamera() {
+    if (cameraBusy || !camOn) return Promise.resolve();
+    cameraBusy = true; $('camBtn').disabled = true;
     var stop = scanner ? scanner.stop().catch(function () {}) : Promise.resolve();
     return stop.then(function () {
       if (scanner) { scanner.clear(); scanner = null; }
-      camOn = false;
-      $('camBtn').textContent = '📷 Start camera';
+      camOn = false; cameraBusy = false; $('camBtn').disabled = false;
+      $('camLabel').textContent = 'Open Camera';
       setStatus('', 'Camera off', sponsorLabel());
+    }).catch(function () {
+      cameraBusy = false; $('camBtn').disabled = false;
+      setStatus('invalid', 'Camera could not stop', 'Close this page and reopen it if the camera stays on');
     });
   }
 
@@ -525,20 +666,24 @@
       return;
     }
     var key = want.toLowerCase();
-    var hit = null;
-    stalls.forEach(function (s) {
-      var id = String(s.stall_id).trim().toLowerCase();
-      var nm = String(s.name || '').trim().toLowerCase();
-      if (id === key || nm === key) hit = s;
+    var idHits = stalls.filter(function (s) {
+      return String(s.stall_id || '').trim().toLowerCase() === key;
     });
-    if (!hit) {
+    var nameHits = stalls.filter(function (s) {
+      return String(s.name || '').trim().toLowerCase() === key;
+    });
+    // Exact stall_id wins; sponsor names are accepted only when unambiguous.
+    var hits = idHits.length ? idHits : nameHits;
+    if (hits.length !== 1) {
       resolved = null;
-      greet('Sponsor not found', 'Coupon Redemption Desk');
+      greet(hits.length ? 'Ambiguous sponsor link' : 'Sponsor not found', 'Coupon Redemption Desk');
       $('lock').hidden = true;
-      setStatus('invalid', 'Unknown sponsor',
-        'No stall matches "' + want + '" in the Stalls sheet');
+      setStatus('invalid', hits.length ? 'Use this stall’s unique stall_id' : 'Unknown sponsor',
+        hits.length ? 'This name matches more than one Stalls row' :
+          'No stall matches "' + want + '" in the Stalls sheet');
       return;
     }
+    var hit = hits[0];
     resolved = { id: String(hit.stall_id).trim(), name: String(hit.name || hit.stall_id).trim() };
     greet('Welcome, ' + resolved.name, 'Coupon Redemption Desk');
     $('lockSponsor').textContent = resolved.name + ' (' + resolved.id + ')';
@@ -552,7 +697,7 @@
       if (d && (d.state === 'CONFIG' || d.state === 'ERROR')) {
         greet('Setup required', 'Coupon Redemption Desk');
         $('lock').hidden = true;
-        setStatus('invalid', 'BACKEND NOT SET', d.message || 'Ask the organiser');
+        setStatus('invalid', 'CONFIGURATION ERROR', d.message || 'Ask the organiser to check setup');
         return;
       }
       if (!d || !Array.isArray(d.stalls)) throw new Error('bad response');
@@ -579,19 +724,27 @@
   $('manualForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var v = $('manual').value;
-    $('manual').value = '';
-    if (v.trim()) handleCode(v);
+    if (!v.trim()) return;
+    if (handleCode(v)) $('manual').value = '';
+    else if (inflight) setStatus('checking', 'Previous scan still checking',
+      'This code was kept — tap Redeem again after the current result appears');
+    else setStatus('', 'Scan just received', 'Wait for its result before submitting it again');
   });
 
   $('undoBtn').addEventListener('click', function () {
-    var code = window.prompt('Code to undo (e.g. ABCD-1234):');
+    if (!resolved) return;
+    var code = window.prompt('Coupon code to undo at ' + sponsorLabel() + ' (e.g. ABCD-1234):');
     if (!code) return;
     var pin = window.prompt('Admin PIN:');
     if (!pin) return;
     var norm = normalize(code);
-    setStatus('checking', 'Undoing…', norm);
-    api({ action: 'undo', code: norm, pin: pin, deviceId: deviceId })
-      .then(function (res) { showResult(res, { code: norm }); })
+    if (!window.confirm('Reverse the latest successful redemption of ' + norm + ' at ' + sponsorLabel() + '?')) return;
+    setStatus('checking', 'Undoing at ' + sponsorLabel() + '…', norm);
+    api({ action: 'undo', code: norm, stallId: resolved.id, pin: pin, deviceId: deviceId })
+      .then(function (res) {
+        if (res && res.state === 'UNDONE') { lastCode = ''; lastCodeAt = 0; lastSubmitAt = 0; }
+        showResult(res, { code: norm });
+      })
       .catch(function () { setStatus('invalid', 'No connection', 'Undo needs a connection'); });
   });
 
@@ -603,6 +756,5 @@
   loadStalls();
 })();
 </script>
-<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
 </body>
 </html>
