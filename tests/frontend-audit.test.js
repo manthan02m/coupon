@@ -1,0 +1,21 @@
+const fs = require('fs');
+const assert = require('assert');
+const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+const js = html.split('<script>')[1].split('</script>')[0];
+
+assert(html.includes('max-width: 520px'), 'mobile responsive breakpoint must exist');
+assert(html.includes('min-height: 50px'), 'phone touch targets must be large');
+assert(html.includes('id="camIcon"'), 'custom camera icon missing');
+assert(html.includes('<script src="/vendor/html5-qrcode.min.js"></script>'), 'scanner decoder should be vendored locally');
+assert(!html.includes('unpkg.com'), 'do not depend on a third-party camera CDN at the venue');
+assert(js.includes("celebrateValid();"), 'VALID response should trigger confetti');
+assert(js.includes("payload.stallId = resolved.id"), 'redeem must be tied to URL-selected stall');
+assert(js.includes("stallId: resolved.id, pin: pin"), 'undo must target URL-selected stall');
+assert(js.includes("slice(0, 5)"), 'offline flush must use bounded chunks');
+assert(js.includes("password: currentPw }"), 'flush must attach password from memory');
+assert(!/q\.push\(payload\)/.test(js), 'raw payload (including password) must not be persisted');
+assert(js.includes("return { qid: q.qid || queueId(), code: String(q.code),"), 'queue storage must use whitelisted fields');
+assert(js.includes('QUEUED — NOT YET CONFIRMED'), 'offline queue must not look like a successful redemption');
+assert(js.includes("if (res && res.state === 'UNDONE') { lastCode = '';"), 'undo should clear same-code cooldown');
+assert(js.includes("'↩ UNDONE — NOT REDEEMED'"), 'undo must not look like a green VALID redemption');
+console.log('PASS frontend mobile/confetti/stall binding/offline password and queue safeguards');

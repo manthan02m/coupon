@@ -17,6 +17,7 @@ var ALLOWED = {
 };
 
 module.exports = async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ state: 'INVALID', message: 'POST only' });
@@ -29,14 +30,39 @@ module.exports = async function handler(req, res) {
       message: 'Set APPS_SCRIPT_URL in Vercel env vars, then redeploy.'
     });
   }
+  try {
+    var upstream = new URL(target);
+    if (upstream.protocol !== 'https:' || upstream.hostname !== 'script.google.com' ||
+        !/^\/macros\/s\/[^/]+\/exec$/.test(upstream.pathname)) throw new Error('bad target');
+  } catch (e) {
+    return res.status(500).json({ state: 'CONFIG', message: 'APPS_SCRIPT_URL must be the Apps Script /exec URL.' });
+  }
+
+  // Block browser-origin cross-site requests to this proxy (direct server calls may omit Origin).
+  var origin = req.headers && req.headers.origin;
+  var host = req.headers && req.headers.host;
+  if (origin && host) {
+    try {
+      if (new URL(origin).host !== host) return res.status(403).json({ state: 'DENIED', message: 'Cross-site request blocked.' });
+    } catch (e) {
+      return res.status(403).json({ state: 'DENIED', message: 'Invalid request origin.' });
+    }
+  }
 
   var payload = req.body;
   if (typeof payload === 'string') {
     try { payload = JSON.parse(payload); } catch (e) { payload = {}; }
   }
   payload = payload || {};
-  if (!ALLOWED[String(payload.action || '')]) {
+  if (!Object.prototype.hasOwnProperty.call(ALLOWED, String(payload.action || ''))) {
     return res.status(400).json({ state: 'INVALID', message: 'Unknown action' });
+  }
+  if (String(payload.action) === 'flush' &&
+      (!Array.isArray(payload.items) || payload.items.length > 25)) {
+    return res.status(400).json({ state: 'INVALID', message: 'Flush accepts at most 25 items.' });
+  }
+  if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > 20000) {
+    return res.status(413).json({ state: 'INVALID', message: 'Request is too large.' });
   }
 
   try {
@@ -45,10 +71,10 @@ module.exports = async function handler(req, res) {
       headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // Apps Script reads e.postData.contents
       body: JSON.stringify(payload),
       redirect: 'follow',
-      signal: AbortSignal.timeout(20000)
+      signal: AbortSignal.timeout(7500)
     });
+    if (!r.ok) throw new Error('upstream status ' + r.status);
     var data = await r.json();
-    res.setHeader('Cache-Control', 'no-store');
     return res.status(200).json(data);
   } catch (e) {
     return res.status(502).json({ state: 'ERROR', message: 'Backend unreachable' });
