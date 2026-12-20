@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/sponsor/:id", "destination": "/index.html" }
+  ]
+}

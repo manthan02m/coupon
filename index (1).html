@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coupon Scanner</title>
+<style>
+  /* ---- White / Gold / Green — swap these variables to retheme ---- */
+  :root {
+    --paper: #ffffff;       /* cards, inputs, header */
+    --cream: #fbf9f3;       /* page background */
+    --line: #e9e2d1;        /* borders */
+    --ink: #26231c;         /* primary text (warm near-black) */
+    --muted: #75705f;       /* secondary text */
+    --gold: #c9a227;        /* accent fills, borders */
+    --gold-deep: #8f7318;   /* gold text on white (AA) */
+    --gold-soft: #f7f0da;   /* tinted panels / resting banner */
+    --green: #157f4f;       /* primary buttons + VALID */
+    --green-deep: #0f6b42;
+    --red: #c0392b;         /* INVALID / locked */
+    --amber: #a8811a;       /* ALREADY USED (gold-amber) */
+    --grey: #57534e;        /* QUEUED / BUSY */
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background:
+      radial-gradient(1000px 420px at 50% -10%, rgba(201, 162, 39, .16), transparent 60%),
+      var(--cream);
+  }
+  .brand {
+    background: var(--paper); border-bottom: 2px solid var(--gold);
+    padding: 18px 14px 12px; text-align: center;
+    font-family: Georgia, "Times New Roman", serif;
+  }
+  .brand b { display: block; font-size: 23px; font-weight: 600; font-style: italic;
+    color: var(--gold-deep); margin-bottom: 4px; }
+  .brand span { font-size: 10.5px; letter-spacing: .32em; text-transform: uppercase;
+    color: var(--muted); }
+  #status {
+    min-height: 92px; padding: 18px 16px; display: flex; flex-direction: column;
+    justify-content: center; gap: 6px; text-align: center; background: var(--gold-soft);
+    font-size: 21px; font-weight: 800; color: var(--ink);
+    border-bottom: 1px solid var(--line);
+  }
+  #status .sub { font-size: 14px; font-weight: 500; opacity: .95; }
+  .valid   { background: var(--green) !important; color: #fff !important; }
+  .used    { background: var(--amber) !important; color: #fff !important; }
+  .invalid, .denied, .rate, .locked { background: var(--red) !important; color: #fff !important; }
+  .checking { background: var(--gold) !important; color: var(--ink) !important; }
+  .queued, .busy { background: var(--grey) !important; color: #fff !important; }
+
+  /* ---- lock screen (first-time registration / sign-in) ---- */
+  #lock { max-width: 420px; margin: 20px auto 34px; padding: 0 12px; }
+  .lockcard {
+    background: var(--paper); border: 1.5px solid var(--gold); border-radius: 14px;
+    padding: 24px 18px 18px; text-align: center;
+    box-shadow: 0 10px 34px rgba(38, 35, 28, .08);
+  }
+  .lockicon {
+    width: 54px; height: 54px; margin: 0 auto 12px; border-radius: 50%;
+    background: var(--gold-soft); display: flex; align-items: center;
+    justify-content: center; font-size: 26px;
+  }
+  #lockTitle { margin: 0 0 4px; font-size: 20px; color: var(--ink); }
+  #lockWho { margin: 0 0 16px; font-size: 13px; color: var(--muted); }
+  #lockWho b { color: var(--gold-deep); }
+  #pwForm { display: flex; flex-direction: column; gap: 10px; }
+  #pwForm input {
+    width: 100%; text-align: center; letter-spacing: .12em; background: var(--paper);
+  }
+  #pwForm button {
+    width: 100%; font-weight: 800; background: var(--green); border-color: var(--green-deep);
+    color: #fff; padding: 13px;
+  }
+  #pwForm button:disabled { opacity: .6; }
+  #lockMsg { min-height: 18px; font-size: 13px; margin: 12px 0 0; color: var(--muted); }
+  #lockMsg.err { color: var(--red); font-weight: 600; }
+  #lockMsg.ok { color: var(--green-deep); font-weight: 600; }
+
+  /* ---- scanner ---- */
+  #reader { max-width: 420px; margin: 14px auto 0; border-radius: 12px; overflow: hidden;
+    background: #000; border: 2px solid var(--gold); }
+  .row { display: flex; gap: 8px; max-width: 420px; margin: 10px auto 0; padding: 0 12px; }
+  .row input { flex: 1; min-width: 0; text-transform: uppercase; letter-spacing: 2px; }
+  select, input, button {
+    font-size: 16px; border-radius: 10px; border: 1px solid var(--line);
+    padding: 11px 12px; background: var(--paper); color: var(--ink); font-family: inherit;
+  }
+  input:focus, select:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
+  #camBtn { flex: 1; background: var(--paper); border: 1.5px solid var(--gold);
+    color: var(--gold-deep); font-weight: 700; }
+  #manualForm button {
+    flex: 0 0 auto; font-weight: 800; background: var(--green); border-color: var(--green-deep);
+    color: #fff;
+  }
+  #pending { text-align: center; font-size: 13px; color: var(--gold-deep);
+    min-height: 20px; padding-top: 8px; font-weight: 600; }
+  .hint { text-align: center; font-size: 12px; color: var(--muted); padding: 4px 16px 8px; }
+  #recent { list-style: none; max-width: 420px; margin: 6px auto 10px; padding: 0 12px;
+    font-size: 13px; }
+  #recent li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 4px;
+    border-bottom: 1px solid var(--line); }
+  #recent .tag { font-weight: 700; }
+  .t-valid { color: var(--green-deep); } .t-used { color: var(--amber); }
+  .t-invalid { color: var(--red); } .t-busy { color: var(--grey); }
+  .foot { max-width: 420px; margin: 0 auto 34px; padding: 0 12px; text-align: center; }
+  #undoBtn { font-size: 13px; padding: 9px 14px; background: transparent;
+    border-color: var(--line); color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- Sponsor identity comes from the URL: ?sponsor=xyz  (no "who are you" UI) -->
+<div class="brand"><b id="greet">Loading…</b><span id="greetSub">Coupon Redemption Desk</span></div>
+
+<div id="status">Loading stalls…<span class="sub">One moment</span></div>
+
+<!-- First time: create a password · every later visit: enter it before scanning -->
+<div id="lock">
+  <div class="lockcard">
+    <div class="lockicon">🔐</div>
+    <h2 id="lockTitle">Sponsor sign-in</h2>
+    <p id="lockWho">Sponsor: <b id="lockSponsor">…</b></p>
+    <form id="pwForm" autocomplete="off">
+      <input type="password" id="pw1" placeholder="Password" autocomplete="current-password"
+             maxlength="64" required>
+      <input type="password" id="pw2" placeholder="Confirm password"
+             autocomplete="new-password" maxlength="64" hidden>
+      <button type="submit" id="pwBtn">Unlock scanner</button>
+    </form>
+    <p id="lockMsg"></p>
+  </div>
+</div>
+
+<!-- Scanner stays hidden until the password is accepted -->
+<div id="scanner" hidden>
+  <div id="reader"></div>
+
+  <div class="row">
+    <button id="camBtn">📷 Start camera</button>
+  </div>
+
+  <form class="row" id="manualForm" autocomplete="off">
+    <input id="manual" placeholder="ABCD-1234" autocapitalize="characters" autocorrect="off"
+           spellcheck="false" enterkeyhint="go" inputmode="text">
+    <button type="submit">Redeem</button>
+  </form>
+
+  <div id="pending"></div>
+  <div class="hint">Raise screen brightness · scan from ~15–20 cm · type the code if glare blocks the QR</div>
+  <ul id="recent"></ul>
+  <div class="foot"><button id="undoBtn">↩ Undo redemption (PIN)</button></div>
+</div>
+
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var API = '/api/exec';                             // Vercel serverless proxy -> Apps Script
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+  var lsGet = function (k, d) {
+    try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; }
+    catch (e) { return d; }
+  };
+  var lsSet = function (k, v) { localStorage.setItem(k, JSON.stringify(v)); };
+
+  var deviceId = localStorage.getItem('fq_device');
+  if (!deviceId) {
+    deviceId = 'D-' + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem('fq_device', deviceId);
+  }
+
+  var resolved = null;          // { id, name } for the sponsor in the URL
+  var currentPw = '';           // accepted password, memory only (never stored)
+  var lockMode = 'unlock';      // 'unlock' | 'register'
+  var authed = false;
+  var scanner = null, camOn = false, inflight = false, flushing = false;
+  var lastSubmitAt = 0, lastCode = '', lastCodeAt = 0;
+  var actx = null;
+
+  /* ------------------------------ UI ---------------------------------- */
+
+  function setStatus(cls, main, sub) {
+    var el = $('status');
+    el.className = cls || '';
+    el.innerHTML = '<div>' + esc(main) + '</div>' +
+      (sub ? '<span class="sub">' + esc(sub) + '</span>' : '');
+  }
+
+  function greet(main, sub) {
+    $('greet').textContent = main;
+    $('greetSub').textContent = sub || '';
+  }
+
+  function sponsorLabel() { return resolved ? resolved.name : 'sponsor not set'; }
+
+  function beep(ok) {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      actx = actx || new AC();
+      if (actx.state === 'suspended') actx.resume();
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.connect(g); g.connect(actx.destination);
+      o.type = 'square';
+      o.frequency.value = ok ? 950 : 220;
+      g.gain.setValueAtTime(0.12, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.22);
+      o.start(); o.stop(actx.currentTime + 0.23);
+    } catch (e) {}
+  }
+
+  function vibrate(p) { if (navigator.vibrate) { try { navigator.vibrate(p); } catch (e) {} } }
+
+  function pushRecent(code, state) {
+    var arr = lsGet('fq_recent', []);
+    arr.unshift({ c: code, s: state, t: new Date().toLocaleTimeString() });
+    lsSet('fq_recent', arr.slice(0, 10));
+    renderRecent();
+  }
+
+  function renderRecent() {
+    var arr = lsGet('fq_recent', []);
+    $('recent').innerHTML = arr.map(function (r) {
+      var cls = ({ VALID: 'valid', ALREADY_USED: 'used', CAP_REACHED: 'used',
+                   BUSY: 'busy', UNDONE: 'busy' }[r.s]) || 'invalid';
+      return '<li><span>' + esc(r.t) + ' · ' + esc(r.c) + '</span>' +
+             '<span class="tag t-' + cls + '">' + esc(r.s) + '</span></li>';
+    }).join('');
+  }
+
+  function updatePending() {
+    var n = lsGet('fq_queue', []).length;
+    $('pending').textContent = n ? '⏳ ' + n + ' redemption(s) waiting for signal' : '';
+  }
+
+  /* --------------------------- NETWORK -------------------------------- */
+
+  function api(payload, timeoutMs) {
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, timeoutMs || 8000) : null;
+    return fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); })
+      .finally(function () { if (timer) clearTimeout(timer); });
+  }
+
+  function basePayload() {
+    return {
+      deviceId: deviceId,
+      password: currentPw,                 // re-verified server-side on every redeem
+      clientTs: new Date().toISOString()
+    };
+  }
+
+  function normalize(raw) {
+    var s = String(raw || '').trim().toUpperCase();
+    var a = s.replace(/[^A-Z0-9]/g, '');
+    if (a.length === 8) return a.slice(0, 4) + '-' + a.slice(4);
+    return s;
+  }
+
+  /* ------------------- PASSWORD GATE (lock screen) --------------------- */
+
+  function setLockMsg(txt, cls) {
+    $('lockMsg').textContent = txt || '';
+    $('lockMsg').className = cls || '';
+  }
+
+  function setLockMode(mode) {
+    lockMode = mode;
+    var reg = mode === 'register';
+    $('lockTitle').textContent = reg ? 'Create a password' : 'Sponsor sign-in';
+    $('pw2').hidden = !reg;
+    $('pw1').setAttribute('autocomplete', reg ? 'new-password' : 'current-password');
+    $('pw1').placeholder = reg ? 'New password (4+ characters)' : 'Password';
+    $('pwBtn').textContent = reg ? 'Create password & start scanning' : 'Unlock scanner';
+    $('pw1').value = '';
+    $('pw2').value = '';
+    $('lock').hidden = false;
+    $('scanner').hidden = true;
+    authed = false;
+  }
+
+  function beginAuth() {
+    setLockMode('unlock');
+    setLockMsg('Checking access…', '');
+    api({ action: 'sponsor_state', stallId: resolved.id }).then(function (d) {
+      if (d && d.state === 'OK') {
+        setLockMode(d.registered ? 'unlock' : 'register');
+        setLockMsg(d.registered ? '' : 'First time here — create the sponsor password', '');
+      } else {
+        setLockMsg((d && d.message) || 'Unexpected response — tap Unlock to retry', 'err');
+      }
+    }).catch(function () {
+      setLockMode('unlock');
+      setLockMsg('Cannot reach the server — enter password and tap Unlock to retry', 'err');
+    });
+  }
+
+  function unlockSuccess() {
+    authed = true;
+    $('lock').hidden = true;
+    $('scanner').hidden = false;
+    setStatus('', 'Ready — scan a QR', sponsorLabel());
+    if (typeof Html5Qrcode === 'undefined') {
+      setStatus('checking', 'Scanner library not loaded', 'Type codes manually — that works too');
+      $('camBtn').disabled = true;
+      return;
+    }
+    startCamera().catch(function () { /* banner already explains the failure */ });
+  }
+
+  $('pwForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!resolved || $('pwBtn').disabled) return;
+    var pw1 = $('pw1').value, pw2 = $('pw2').value;
+    var finish = function (fn) { $('pwBtn').disabled = true; fn().then(function () {
+      $('pwBtn').disabled = false; }).catch(function () { $('pwBtn').disabled = false; }); };
+
+    if (lockMode === 'register') {
+      if (pw1 !== pw2) { setLockMsg("Passwords don't match", 'err'); return; }
+      if (pw1.length < 4) { setLockMsg('Password must be at least 4 characters', 'err'); return; }
+      setLockMsg('Creating…', '');
+      finish(function () {
+        return api({ action: 'register_sponsor', stallId: resolved.id, password: pw1 })
+          .then(function (d) {
+            if (d && d.state === 'REGISTERED') { currentPw = pw1; setLockMsg('', 'ok'); unlockSuccess(); }
+            else if (d && d.state === 'ALREADY_REGISTERED') {
+              setLockMode('unlock'); setLockMsg(d.message, 'err');
+            } else setLockMsg((d && d.message) || 'Registration failed', 'err');
+          })
+          .catch(function () { setLockMsg('No connection — check and retry', 'err'); });
+      });
+    } else {
+      setLockMsg('Signing in…', '');
+      finish(function () {
+        return api({ action: 'unlock', stallId: resolved.id, password: pw1, deviceId: deviceId })
+          .then(function (d) {
+            if (d && d.state === 'UNLOCKED') { currentPw = pw1; setLockMsg('', 'ok'); unlockSuccess(); }
+            else if (d && d.state === 'NOT_REGISTERED') {
+              setLockMode('register'); setLockMsg('First time here — create the password', '');
+            } else setLockMsg((d && d.message) || 'Sign-in failed', 'err');
+          })
+          .catch(function () { setLockMsg('No connection — check and retry', 'err'); });
+      });
+    }
+  });
+
+  /* ------------------------- REDEMPTION ------------------------------- */
+
+  function handleCode(raw) {
+    var code = normalize(raw);
+    if (!code || !authed || inflight) return;
+    var now = Date.now();
+    if (now - lastSubmitAt < 2000) return;                 // debounce double-fire
+    if (code === lastCode && now - lastCodeAt < 6000) return; // same scan re-fired
+    lastSubmitAt = now; lastCode = code; lastCodeAt = now;
+
+    var payload = basePayload();
+    payload.action = 'redeem';
+    payload.code = code;
+    payload.stallId = resolved.id;
+    submit(payload, false);
+  }
+
+  function submit(payload, isRetry) {
+    inflight = true;
+    setStatus('checking', 'Checking…', payload.code);
+    api(payload).then(function (res) {
+      inflight = false;
+      showResult(res, payload);
+    }).catch(function () {
+      if (!isRetry) {
+        setTimeout(function () { submit(payload, true); }, 1500);   // silent auto-retry
+      } else {
+        inflight = false;
+        enqueue(payload);
+        setStatus('queued', 'QUEUED — no signal',
+          payload.code + ' · sends automatically when back online');
+        beep(false);
+      }
+    });
+  }
+
+  function showResult(res, payload) {
+    var s = String(res.state || 'ERROR');
+    var code = payload.code || res.code || '';
+    if (s === 'VALID') {
+      var sub = [res.at];
+      if (Number(res.entries) > 1) sub.push('entry #' + res.entries);
+      if (Number(res.remaining) > 0) sub.push(res.remaining + ' use(s) left');
+      setStatus('valid', '✓ VALID — ' + (res.name || 'coupon redeemed'),
+        sub.filter(Boolean).join(' · '));
+      beep(true); vibrate(80);
+    } else if (s === 'ALREADY_USED') {
+      setStatus('used', '⚠ ALREADY USED HERE',
+        [res.where || '', res.at].filter(Boolean).join(' · '));
+      beep(false); vibrate([50, 60, 50]);
+    } else if (s === 'CAP_REACHED') {
+      setStatus('used', '⚠ STALL CAP REACHED', res.message || 'Ask the organiser');
+      beep(false);
+    } else if (s === 'INVALID') {
+      setStatus('invalid', '✗ INVALID CODE', res.message || code);
+      beep(false);
+    } else if (s === 'BLOCKED') {
+      setStatus('invalid', '✗ COUPON BLOCKED', res.message || '');
+      beep(false);
+    } else if (s === 'LOCKED') {
+      setStatus('locked', '🔒 SPONSOR LOCKED', res.message || 'Reopen the page to unlock');
+      beep(false);
+    } else if (s === 'DENIED') {
+      setStatus('denied', '✗ NOT AUTHORISED', res.message || '');
+      beep(false);
+    } else if (s === 'RATE_LIMITED') {
+      setStatus('rate', '✗ TOO MANY TRIES', res.message || 'Wait 60 seconds');
+      beep(false);
+    } else if (s === 'CONFIG') {
+      setStatus('invalid', 'BACKEND NOT SET', res.message || 'Set APPS_SCRIPT_URL and redeploy');
+    } else if (s === 'BUSY') {
+      setStatus('busy', 'Server busy', 'Scan the same code again in a moment');
+    } else if (s === 'UNDONE') {
+      setStatus('valid', '↩ UNDONE — code works again', res.where || '');
+      beep(true);
+    } else {
+      setStatus('invalid', 'ERROR', res.message || s);
+      beep(false);
+    }
+    pushRecent(code, s);
+  }
+
+  /* ------------------- OFFLINE QUEUE + BACKGROUND FLUSH ---------------- */
+
+  function enqueue(payload) {
+    var q = lsGet('fq_queue', []);
+    q.push(payload);
+    lsSet('fq_queue', q);
+    updatePending();
+  }
+
+  function flush() {
+    var q = lsGet('fq_queue', []);
+    if (!q.length || flushing || inflight || !navigator.onLine) return;
+    flushing = true;
+    api({ action: 'flush', items: q }, 30000).then(function (res) {
+      flushing = false;
+      if (!res || res.state !== 'FLUSHED') throw new Error('bad response');
+      lsSet('fq_queue', []);
+      updatePending();
+      var results = res.results || [];
+      results.forEach(function (r) { pushRecent(r.code || '?', r.state); });
+      var last = results[results.length - 1];
+      if (last) showResult(last, { code: last.code });
+    }).catch(function () {
+      flushing = false;                    // stays queued; retried every 15s
+    });
+  }
+
+  /* ----------------------------- CAMERA ------------------------------- */
+
+  function startCamera() {
+    setStatus('checking', 'Starting camera…', 'Allow camera access if asked');
+    scanner = new Html5Qrcode('reader', { verbose: false });
+    return scanner.start({ facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 230, height: 230 } },
+      function (txt) { handleCode(txt); },
+      function () {}).then(function () {
+        camOn = true;
+        $('camBtn').textContent = '📷 Stop camera';
+        setStatus('', 'Ready — scan a QR', sponsorLabel());
+      }).catch(function (err) {
+        scanner = null;
+        setStatus('invalid', 'Camera failed', 'Check permission, or type the code below');
+        beep(false);
+        throw err;
+      });
+  }
+
+  function stopCamera() {
+    var stop = scanner ? scanner.stop().catch(function () {}) : Promise.resolve();
+    return stop.then(function () {
+      if (scanner) { scanner.clear(); scanner = null; }
+      camOn = false;
+      $('camBtn').textContent = '📷 Start camera';
+      setStatus('', 'Camera off', sponsorLabel());
+    });
+  }
+
+  $('camBtn').addEventListener('click', function () {
+    if (camOn) stopCamera();
+    else startCamera().catch(function () {});
+  });
+
+  /* ------------- SPONSOR IDENTITY FROM THE URL (?sponsor=) ------------- */
+
+  function sponsorFromUrl() {
+    var v = new URLSearchParams(location.search).get('sponsor');
+    if (!v) {
+      var m = location.pathname.match(/\/sponsor\/([^\/?#]+)/);
+      if (m) { try { v = decodeURIComponent(m[1]); } catch (e) { v = m[1]; } }
+    }
+    if (!v) return '';
+    return String(v).trim().replace(/^["']|["']$/g, '').trim();  // tolerate sponsor="xyz"
+  }
+
+  function resolveSponsor(stalls) {
+    var want = sponsorFromUrl();
+    if (!want) {
+      resolved = null;
+      greet('Setup required', 'Coupon Redemption Desk');
+      $('lock').hidden = true;
+      setStatus('invalid', 'Missing sponsor link',
+        'Open this page as …/?sponsor=your-sponsor');
+      return;
+    }
+    var key = want.toLowerCase();
+    var hit = null;
+    stalls.forEach(function (s) {
+      var id = String(s.stall_id).trim().toLowerCase();
+      var nm = String(s.name || '').trim().toLowerCase();
+      if (id === key || nm === key) hit = s;
+    });
+    if (!hit) {
+      resolved = null;
+      greet('Sponsor not found', 'Coupon Redemption Desk');
+      $('lock').hidden = true;
+      setStatus('invalid', 'Unknown sponsor',
+        'No stall matches "' + want + '" in the Stalls sheet');
+      return;
+    }
+    resolved = { id: String(hit.stall_id).trim(), name: String(hit.name || hit.stall_id).trim() };
+    greet('Welcome, ' + resolved.name, 'Coupon Redemption Desk');
+    $('lockSponsor').textContent = resolved.name + ' (' + resolved.id + ')';
+    document.title = resolved.name + ' — Coupon Scanner';
+    setStatus('checking', 'Verifying sponsor…', resolved.name);
+    beginAuth();
+  }
+
+  function loadStalls() {
+    api({ action: 'stalls' }).then(function (d) {
+      if (d && (d.state === 'CONFIG' || d.state === 'ERROR')) {
+        greet('Setup required', 'Coupon Redemption Desk');
+        $('lock').hidden = true;
+        setStatus('invalid', 'BACKEND NOT SET', d.message || 'Ask the organiser');
+        return;
+      }
+      if (!d || !Array.isArray(d.stalls)) throw new Error('bad response');
+      lsSet('fq_stalls', d.stalls);
+      resolveSponsor(d.stalls);
+    }).catch(function () {
+      var cached = lsGet('fq_stalls', null);
+      if (cached && cached.length) {
+        resolveSponsor(cached);
+        if (resolved) {
+          setStatus('checking', 'Offline — saved sponsor list',
+            'Sign-in needs a connection; redemptions queue after that');
+        }
+      } else {
+        greet('Setup required', 'Coupon Redemption Desk');
+        $('lock').hidden = true;
+        setStatus('invalid', 'Cannot load stalls', 'Open this page on venue WiFi first');
+      }
+    });
+  }
+
+  /* ----------------------------- WIRING ------------------------------- */
+
+  $('manualForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = $('manual').value;
+    $('manual').value = '';
+    if (v.trim()) handleCode(v);
+  });
+
+  $('undoBtn').addEventListener('click', function () {
+    var code = window.prompt('Code to undo (e.g. ABCD-1234):');
+    if (!code) return;
+    var pin = window.prompt('Admin PIN:');
+    if (!pin) return;
+    var norm = normalize(code);
+    setStatus('checking', 'Undoing…', norm);
+    api({ action: 'undo', code: norm, pin: pin, deviceId: deviceId })
+      .then(function (res) { showResult(res, { code: norm }); })
+      .catch(function () { setStatus('invalid', 'No connection', 'Undo needs a connection'); });
+  });
+
+  window.addEventListener('online', flush);
+  setInterval(flush, 15000);
+
+  renderRecent();
+  updatePending();
+  loadStalls();
+})();
+</script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1954b47c125f43f8b4338b3c4f804e4f","spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>
